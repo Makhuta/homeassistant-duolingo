@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "data": {
+          "username": "Benutzername",
+          "jwt": "JWT-Token"
+        }
+      }
+    },
+    "error": {
+      "failed_to_login": "Anmeldung fehlgeschlagen"
+    },
+    "abort": {
+      "already_configured": "Benutzer ist bereits eingerichtet (siehe README)",
+      "failed_to_login": "Anmeldung fehlgeschlagen"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "username": "Benutzername",
+          "jwt": "JWT-Token",
+          "interval": "Aktualisierungsintervall (Minuten)"
+        }
+      }
+    }
+  }
+}
