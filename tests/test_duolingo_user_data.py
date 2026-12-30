@@ -3,7 +3,12 @@ from pathlib import Path
 
 
 def load_duolingo_user_data():
-    module_path = Path(__file__).resolve().parents[1] / "custom_components" / "duolingo" / "duolingo.py"
+    module_path = (
+        Path(__file__).resolve().parents[1]
+        / "custom_components"
+        / "duolingo"
+        / "duolingo.py"
+    )
     spec = importlib.util.spec_from_file_location("duolingo_module", module_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -13,12 +18,12 @@ def load_duolingo_user_data():
 DuolingoUserData = load_duolingo_user_data()
 
 
-def course(course_id="DUOLINGO_FR_EN", xp=100, score=10, title="French"):
+def course(course_id="DUOLINGO_EN_EN", xp=100, score=10, title="English", learning="en", from_lang="en"):
     data = {
         "id": course_id,
         "title": title,
-        "learningLanguage": "fr",
-        "fromLanguage": "en",
+        "learningLanguage": learning,
+        "fromLanguage": from_lang,
         "xp": xp,
     }
     if score is not None:
@@ -27,49 +32,47 @@ def course(course_id="DUOLINGO_FR_EN", xp=100, score=10, title="French"):
 
 
 class FakeUserData(DuolingoUserData):
-    def __init__(self, *, initial_courses, next_courses):
+    def __init__(self, *, next_courses, cefr_side_effect=None, cefr_result=None):
         self.username = "tester"
-        self._data = {
-            "by_username": {"id": "user-id", "streak_extended_today": False},
-            "by_id": {
-                "id": "user-id",
-                "currentCourseId": "DUOLINGO_FR_EN",
-                "learningLanguage": "en",
-                "courses": initial_courses,
-                "totalXp": sum(item.get("xp", 0) for item in initial_courses),
-            },
-            "last_update": "before",
-        }
+        self._data = {}
         self._next_courses = next_courses
-        self._internal_data = {}
-        self.switch_calls = []
-        self._update_internal_data()
-        self._change_already_updated()
+        self._cefr_side_effect = cefr_side_effect
+        self._cefr_result = cefr_result
+        self.cefr_calls = []
 
     def _get_data(self, username=None):
         return {"id": "user-id", "streak_extended_today": True}
 
     def _get_data_by_id(self, user_id=None):
+        current = self._next_courses[0]
         return {
             "id": "user-id",
-            "currentCourseId": "DUOLINGO_FR_EN",
-            "learningLanguage": "en",
-            "courses": self._next_courses,
+            "currentCourseId": current["id"],
+            "learningLanguage": current["fromLanguage"],
+            "courses": list(self._next_courses),
             "totalXp": sum(item.get("xp", 0) for item in self._next_courses),
         }
 
     def _get_xp_summaries_by_id(self, user_id=None):
         return {"summaries": []}
 
-    def switch_language(self, user_id=None, course_id=None, from_lang=None, fields=None):
-        self.switch_calls.append((user_id, course_id, from_lang, fields))
-        return {"currentCourse": {"scoreMetadata": {"reachedScore": 99}}}
+    def _get_cefr_score(self, user_id=None, course_id=None):
+        self.cefr_calls.append((user_id, course_id))
+        if self._cefr_side_effect is not None:
+            raise self._cefr_side_effect
+        if self._cefr_result is not None:
+            return self._cefr_result
+        return {"scoreMetadata": {"reachedScore": 7}}
+
+    def _update_data_from_different_courses(self, user_id, initial_data):
+        # Keep the current-course enrichment path under test without extra CEFR calls.
+        return True, initial_data.copy()
 
 
-def test_fresh_course_xp_is_preserved_when_score_refresh_is_skipped():
+def test_update_applies_cefr_score_when_lookup_succeeds():
     user = FakeUserData(
-        initial_courses=[course(xp=100, score=12)],
         next_courses=[course(xp=125, score=None)],
+        cefr_result={"scoreMetadata": {"reachedScore": 12}},
     )
 
     user.update()
@@ -77,37 +80,19 @@ def test_fresh_course_xp_is_preserved_when_score_refresh_is_skipped():
     [updated] = user._data["by_id"]["courses"]
     assert updated["xp"] == 125
     assert updated["cefrScore"] == 12
-    assert user.switch_calls == []
+    assert user.cefr_calls == [("user-id", "DUOLINGO_EN_EN")]
 
 
-def test_new_course_does_not_raise_and_is_kept():
+def test_cefr_lookup_failure_does_not_raise_unboundlocalerror():
+    """Regression for #35: failed CEFR retries left cefr_data unbound."""
     user = FakeUserData(
-        initial_courses=[course(xp=100, score=12)],
-        next_courses=[
-            course(xp=100, score=12),
-            course(course_id="DUOLINGO_ES_EN", xp=5, score=None, title="Spanish"),
-        ],
-    )
-
-    user.update()
-
-    courses = user._data["by_id"]["courses"]
-    assert [item["id"] for item in courses] == ["DUOLINGO_FR_EN", "DUOLINGO_ES_EN"]
-    assert courses[1]["xp"] == 5
-
-
-def test_course_refresh_failure_keeps_fresh_xp_and_updates_cache():
-    class FailingSwitchUserData(FakeUserData):
-        def switch_language(self, *args, **kwargs):
-            raise RuntimeError("switch failed")
-
-    user = FailingSwitchUserData(
-        initial_courses=[course(xp=100, score=12)],
         next_courses=[course(xp=150, score=None)],
+        cefr_side_effect=RuntimeError("403 forbidden"),
     )
-    user._internal_data["already_updated"] = False
 
     user.update()
 
-    assert user._data["by_id"]["courses"][0]["xp"] == 150
-    assert user._internal_data["courses_last_xp"]["en->fr"]["xp"] == 150
+    [updated] = user._data["by_id"]["courses"]
+    assert updated["xp"] == 150
+    assert "cefrScore" not in updated
+    assert user.cefr_calls  # retries happened

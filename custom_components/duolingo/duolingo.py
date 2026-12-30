@@ -157,6 +157,7 @@ class DuolingoUserData(DuolingoBase):
             if learning_lang_id is not None and learning_lang_abbr is not None:
                 was_updated, full_by_id = self._update_data_from_different_courses(by_username.get("id"), by_id)
                 if was_updated:
+                    cefr_data = None
                     tries = 0
                     while tries <= LIMIT:
                         try:
